@@ -228,9 +228,6 @@ export function FileUploader({
         if (toolId === "odt-to-pdf" || rawFile.name.toLowerCase().endsWith(".odt")) {
           const { convertOdtToPdf } = await import("@/lib/engines/odt-engine");
           blob = await convertOdtToPdf(rawFile);
-        } else if (toolId === "ppt-to-pdf" || /\.(pptx?|ppsx?|pptm)$/i.test(rawFile.name)) {
-          const { convertPptToPdf } = await import("@/lib/engines/ppt-engine");
-          blob = await convertPptToPdf(rawFile);
         } else {
           throw convErr;
         }
@@ -357,11 +354,6 @@ export function FileUploader({
         const blob = await convertDocument(rawFile, "pdf");
         return { blob, fileName: `${baseName}.pdf` };
       } catch (convErr) {
-        if (/\.(pptx?|ppsx?|pptm)$/i.test(rawFile.name)) {
-          const { convertPptToPdf } = await import("@/lib/engines/ppt-engine");
-          const blob = await convertPptToPdf(rawFile);
-          return { blob, fileName: `${baseName}.pdf` };
-        }
         throw convErr;
       }
     }

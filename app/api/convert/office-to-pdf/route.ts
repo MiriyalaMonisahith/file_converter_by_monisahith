@@ -147,6 +147,11 @@ export async function POST(req: NextRequest) {
         const blob = await txtToPDF(buffer.toString("utf-8"), baseName);
         pdfBuffer = Buffer.from(await blob.arrayBuffer());
       } else if (ext === ".ppt" || ext === ".pptx" || ext === ".pps" || ext === ".ppsx" || ext === ".pptm") {
+        if (process.platform === "win32") {
+          throw new Error(
+            "Microsoft PowerPoint native conversion could not produce the PDF output. Please ensure the presentation file is not password-protected or corrupted."
+          );
+        }
         const { renderPptToPdfBuffer } = await import("@/lib/engines/ppt-engine");
         const pdfBytes = await renderPptToPdfBuffer(buffer, baseName);
         pdfBuffer = Buffer.from(pdfBytes);

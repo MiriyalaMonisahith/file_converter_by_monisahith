@@ -37,20 +37,6 @@ interface ShapeRect {
   h: number;
 }
 
-interface TextRun {
-  text: string;
-  fontSize: number;
-  isBold: boolean;
-  isItalic: boolean;
-  color: ColorRGB;
-}
-
-interface TextParagraph {
-  alignment: "left" | "center" | "right" | "justify";
-  runs: TextRun[];
-  bulletChar?: string;
-}
-
 async function toArrayBuffer(
   fileOrBuffer: File | Blob | ArrayBuffer | Uint8Array
 ): Promise<ArrayBuffer> {
@@ -102,6 +88,10 @@ function parseHexColor(hex?: string | null): ColorRGB | null {
     g: Math.max(0, Math.min(1, g)),
     b: Math.max(0, Math.min(1, b)),
   };
+}
+
+function getColorLuminance(c: ColorRGB): number {
+  return 0.299 * c.r + 0.587 * c.g + 0.114 * c.b;
 }
 
 const UNICODE_SYMBOL_REPLACEMENTS: Record<string, string> = {
@@ -220,7 +210,6 @@ export async function parsePresentation(
   try {
     const zip = await JSZip.loadAsync(arrayBuffer);
 
-    // Read slide dimensions
     const presFile = zip.file("ppt/presentation.xml");
     if (presFile) {
       const presXml = await presFile.async("string");
@@ -289,9 +278,7 @@ export async function parsePresentation(
 
       // Extract text content
       let slideTitle = "";
-      let slideSubtitle = "";
       const bullets: string[] = [];
-
       const pRegex = /<a:p>([\s\S]*?)<\/a:p>/gi;
       let pMatch;
       const allParagraphs: string[] = [];
@@ -326,7 +313,6 @@ export async function parsePresentation(
       parsedSlides.push({
         slideIndex,
         title: slideTitle,
-        subtitle: slideSubtitle || undefined,
         bullets,
         images,
       });
@@ -345,7 +331,7 @@ export async function parsePresentation(
     console.warn("Could not parse as standard OpenXML PPTX zip, using fallback text parser:", err);
   }
 
-  // Fallback for binary .ppt
+  // Fallback
   return {
     title: docTitle,
     slideCount: 1,
@@ -363,10 +349,14 @@ export async function parsePresentation(
 }
 
 /**
- * High-Fidelity PPT / PPTX to PDF Renderer
+ * High-Fidelity Pure-Client PPT / PPTX to PDF Renderer
  * Faithful to the PowerPoint design:
- * - Accurately renders slide dimensions, backgrounds, shape positions, text styling, and images.
- * - NEVER adds artificial decorations (no fake orange accent bars, no divider lines, no fake footers).
+ * - Detects master/layout backgrounds (dark vs light theme polarity)
+ * - Renders shape rectangles, fills, and borders accurately
+ * - Renders embedded images at exact coordinates
+ * - Renders table grids and cell text
+ * - Word wraps and formats text at exact coordinates
+ * - ZERO artificial template additions
  */
 export async function renderPptToPdfBuffer(
   fileOrBuffer: File | Blob | ArrayBuffer | Uint8Array,
@@ -379,13 +369,10 @@ export async function renderPptToPdfBuffer(
   const helveticaBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
   const helveticaOblique = await pdfDoc.embedFont(StandardFonts.HelveticaOblique);
 
-  let isPptx = false;
-
   try {
     const zip = await JSZip.loadAsync(arrayBuffer);
-    isPptx = true;
 
-    // 1. Read slide dimensions from ppt/presentation.xml
+    // 1. Read slide dimensions
     let slideW = 960;
     let slideH = 540;
     const presFile = zip.file("ppt/presentation.xml");
@@ -402,7 +389,7 @@ export async function renderPptToPdfBuffer(
       }
     }
 
-    // 2. Load theme colors from ppt/theme/theme1.xml
+    // 2. Load theme colors
     const themeColors: Record<string, ColorRGB> = {
       dk1: { r: 0, g: 0, b: 0 },
       lt1: { r: 1, g: 1, b: 1 },
@@ -438,6 +425,22 @@ export async function renderPptToPdfBuffer(
       }
     }
 
+    // Load Master XML for background & layout fallbacks
+    let masterXml = "";
+    const masterFile = zip.file("ppt/slideMasters/slideMaster1.xml");
+    if (masterFile) {
+      masterXml = await masterFile.async("string");
+    }
+
+    // Determine master theme polarity (dark vs light)
+    let isMasterDark = false;
+    if (masterXml) {
+      const clrMapMatch = /<p:clrMap[^>]*bg1="([^"]+)"[^>]*tx1="([^"]+)"/i.exec(masterXml);
+      if (clrMapMatch && clrMapMatch[1].startsWith("dk")) {
+        isMasterDark = true;
+      }
+    }
+
     function resolveColor(elementXml: string, defaultColor: ColorRGB | null): ColorRGB | null {
       if (!elementXml) return defaultColor;
       const srgb = /<a:srgbClr\s+val="([0-9a-fA-F]{6})"/i.exec(elementXml);
@@ -468,30 +471,6 @@ export async function renderPptToPdfBuffer(
         const xml = await zip.file(key)!.async("string");
         const page = pdfDoc.addPage([slideW, slideH]);
 
-        // Default clean slide background
-        page.drawRectangle({
-          x: 0,
-          y: 0,
-          width: slideW,
-          height: slideH,
-          color: rgb(1, 1, 1),
-        });
-
-        // Parse custom slide background if present
-        const bgMatch = /<p:bg>([\s\S]*?)<\/p:bg>/i.exec(xml);
-        if (bgMatch) {
-          const bgColor = resolveColor(bgMatch[1], null);
-          if (bgColor) {
-            page.drawRectangle({
-              x: 0,
-              y: 0,
-              width: slideW,
-              height: slideH,
-              color: rgb(bgColor.r, bgColor.g, bgColor.b),
-            });
-          }
-        }
-
         // Slide relationships (layouts, images)
         const relsKey = key.replace("ppt/slides/", "ppt/slides/_rels/") + ".rels";
         const relsFile = zip.file(relsKey);
@@ -514,6 +493,39 @@ export async function renderPptToPdfBuffer(
             imageMap[im[1]] = t;
           }
         }
+
+        // Determine actual slide background color
+        let slideBgColor: ColorRGB | null = null;
+        const bgMatch = /<p:bg>([\s\S]*?)<\/p:bg>/i.exec(xml);
+        if (bgMatch) {
+          slideBgColor = resolveColor(bgMatch[1], null);
+        }
+        if (!slideBgColor && layoutXml) {
+          const lBgMatch = /<p:bg>([\s\S]*?)<\/p:bg>/i.exec(layoutXml);
+          if (lBgMatch) {
+            slideBgColor = resolveColor(lBgMatch[1], null);
+          }
+        }
+        if (!slideBgColor && masterXml) {
+          const mBgMatch = /<p:bg>([\s\S]*?)<\/p:bg>/i.exec(masterXml);
+          if (mBgMatch) {
+            slideBgColor = resolveColor(mBgMatch[1], null);
+          }
+        }
+
+        // If no explicit color, use theme polarity
+        if (!slideBgColor) {
+          slideBgColor = isMasterDark ? themeColors.dk1 : themeColors.lt1;
+        }
+
+        // Draw slide background
+        page.drawRectangle({
+          x: 0,
+          y: 0,
+          width: slideW,
+          height: slideH,
+          color: rgb(slideBgColor.r, slideBgColor.g, slideBgColor.b),
+        });
 
         function getPlaceholderRect(phType: string): ShapeRect | null {
           if (!layoutXml) return null;
@@ -615,10 +627,13 @@ export async function renderPptToPdfBuffer(
             const rRegex = /<a:r>([\s\S]*?)<\/a:r>/gi;
             let rMatch;
             let fullPText = "";
-            let maxFontSize = rect.h > 100 ? 22 : 14;
+            let maxFontSize = rect.h > 100 ? 24 : 14;
             let isBold = false;
             let isItalic = false;
-            let textColor: ColorRGB = { r: 0.12, g: 0.15, b: 0.2 };
+            let defaultTextColor = getColorLuminance(slideBgColor) < 0.5
+              ? { r: 1, g: 1, b: 1 }
+              : { r: 0.12, g: 0.15, b: 0.2 };
+            let textColor = defaultTextColor;
 
             while ((rMatch = rRegex.exec(pXml)) !== null) {
               const rXml = rMatch[1];
@@ -772,12 +787,10 @@ export async function renderPptToPdfBuffer(
   const slideW = presentation.width || 960;
   const slideH = presentation.height || 540;
   const marginX = Math.round(slideW * 0.08);
-  const contentWidth = slideW - marginX * 2;
 
   for (const slide of presentation.slides) {
     const page = pdfDoc.addPage([slideW, slideH]);
 
-    // Clean white canvas - NO artificial decorative bars
     page.drawRectangle({
       x: 0,
       y: 0,

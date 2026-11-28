@@ -1167,6 +1167,9 @@ export async function convertDocument(
   }
 
   if (targetFormat === "pdf" && isPpt) {
+    if (serverErrorMessage) {
+      throw new Error(`Failed to convert PowerPoint to PDF: ${serverErrorMessage}`);
+    }
     const { convertPptToPdf } = await import("./ppt-engine");
     return await convertPptToPdf(file);
   }
