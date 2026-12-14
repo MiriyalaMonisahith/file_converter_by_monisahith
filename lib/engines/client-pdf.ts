@@ -593,11 +593,11 @@ export async function pdfToImages(
   const numPages = pdfDoc.numPages;
   const results: { name: string; blob: Blob }[] = [];
   const baseName = file.name.replace(/\.[^/.]+$/, "");
-  const quality = options.quality ?? 0.85;
+  const quality = options.quality ?? 0.92;
 
   for (let i = 1; i <= numPages; i++) {
     const page = await pdfDoc.getPage(i);
-    const viewport = page.getViewport({ scale: 1.5 });
+    const viewport = page.getViewport({ scale: 2.0 });
     const canvas = document.createElement("canvas");
     canvas.width = Math.round(viewport.width);
     canvas.height = Math.round(viewport.height);
@@ -1019,11 +1019,50 @@ export async function pdfToWord(file: File): Promise<Blob> {
 export async function officeToImages(
   file: File
 ): Promise<{ name: string; blob: Blob }[]> {
+  const isPpt = /\.(pptx?|ppsx?|pptm)$/i.test(file.name);
+
+  if (isPpt) {
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      const res = await fetch("/api/convert/office-to-images", {
+        method: "POST",
+        body: formData,
+      });
+
+      if (res.ok) {
+        const json = await res.json();
+        if (Array.isArray(json.slides) && json.slides.length > 0) {
+          return json.slides.map((s: { name: string; base64: string; mimeType?: string }) => {
+            const bin = atob(s.base64);
+            const bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) {
+              bytes[i] = bin.charCodeAt(i);
+            }
+            return {
+              name: s.name,
+              blob: new Blob([bytes], { type: s.mimeType || "image/png" }),
+            };
+          });
+        }
+      } else {
+        const errJson = await res.json().catch(() => null);
+        if (errJson && !errJson.powerPointUnavailable && errJson.error) {
+          throw new Error(errJson.error);
+        }
+      }
+    } catch (err: any) {
+      if (err?.message && !/fetch|network/i.test(err.message)) {
+        throw err;
+      }
+    }
+  }
+
   const pdfBlob = await convertOfficeDocumentToPDF(file);
   const pdfFile = new File([pdfBlob], `${file.name.replace(/\.[^/.]+$/, "")}.pdf`, {
     type: "application/pdf",
   });
-  return await pdfToImages(pdfFile);
+  return await pdfToImages(pdfFile, { quality: 0.92 });
 }
 
 // 20. Protect PDF document with standard AES-256 password encryption
@@ -1148,11 +1187,9 @@ export async function convertDocument(
     } else {
       try {
         const errorJson = await res.json();
-        if (errorJson.error) {
-          serverErrorMessage = errorJson.error;
-        }
+        serverErrorMessage = errorJson?.error || `Server conversion failed (HTTP ${res.status})`;
       } catch {
-        // fallback
+        serverErrorMessage = `Server conversion failed (HTTP ${res.status})`;
       }
     }
   } catch (netErr: any) {

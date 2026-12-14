@@ -69,15 +69,17 @@ export async function POST(req: NextRequest) {
 
     // 1. Primary Microsoft PowerPoint Engine: Exact 1:1 pixel-perfect native slide fidelity
     if (isPresentation) {
-      try {
-        const { convertWithMicrosoftPowerPoint } = await import("@/lib/engines/powerpoint-native");
-        const expectedPdf = path.join(tempDir, "input.pdf");
-        const msSuccess = await convertWithMicrosoftPowerPoint(inputPath, expectedPdf);
-        if (msSuccess && existsSync(expectedPdf)) {
-          pdfBuffer = await readFile(expectedPdf);
-        }
-      } catch (msErr) {
-        console.warn("Microsoft PowerPoint native COM conversion had an issue, falling back to LibreOffice:", msErr);
+      const { convertWithMicrosoftPowerPointDetailed } = await import("@/lib/engines/powerpoint-native");
+      const expectedPdf = path.join(tempDir, "input.pdf");
+      const msResult = await convertWithMicrosoftPowerPointDetailed(inputPath, expectedPdf);
+      if (msResult.success && existsSync(expectedPdf)) {
+        pdfBuffer = await readFile(expectedPdf);
+      } else if (msResult.powerPointAvailable) {
+        // Never silently downgrade to LibreOffice when PowerPoint is installed, as LibreOffice alters slide formatting
+        throw new Error(
+          msResult.error ||
+            "Microsoft PowerPoint could not convert this presentation cleanly without altering slides. Please check that the file is valid and not password-protected."
+        );
       }
     }
 
