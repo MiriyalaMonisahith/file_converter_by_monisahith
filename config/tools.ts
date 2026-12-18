@@ -254,8 +254,8 @@ export const TOOLS_REGISTRY: ToolDefinition[] = [
   {
     id: "word-to-pdf",
     name: "Word to PDF",
-    shortDesc: "Convert DOC and DOCX documents to standardized PDF with exact formatting.",
-    description: "Reliable LibreOffice-powered conversion preserving fonts, alignments, and tables.",
+    shortDesc: "Convert DOC, DOCX, and RTF documents to PDF with exact Microsoft Word formatting.",
+    description: "Native layout-preserving conversion keeping exact fonts, pages, alignments, images, and tables.",
     section: "document",
     category: "convert-to-pdf",
     environment: "server",
@@ -265,6 +265,9 @@ export const TOOLS_REGISTRY: ToolDefinition[] = [
     acceptedFormats: {
       "application/msword": [".doc"],
       "application/vnd.openxmlformats-officedocument.wordprocessingml.document": [".docx"],
+      "application/rtf": [".rtf"],
+      "text/rtf": [".rtf"],
+      "application/octet-stream": [".doc", ".docx", ".rtf"],
     },
     outputFormat: "PDF",
     route: "/tools/word-to-pdf",
@@ -340,6 +343,8 @@ export const TOOLS_REGISTRY: ToolDefinition[] = [
     acceptedFormats: {
       "application/msword": [".doc"],
       "application/vnd.openxmlformats-officedocument.wordprocessingml.document": [".docx"],
+      "application/rtf": [".rtf"],
+      "application/octet-stream": [".doc", ".docx", ".rtf"],
     },
     outputFormat: "ZIP (Images)",
     route: "/tools/word-to-image",

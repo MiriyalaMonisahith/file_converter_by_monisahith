@@ -66,8 +66,10 @@ export async function POST(req: NextRequest) {
 
     let pdfBuffer: Buffer | null = null;
     const isPresentation = [".ppt", ".pptx", ".pps", ".ppsx", ".pptm"].includes(ext);
+    const isWordDoc = [".doc", ".docx", ".rtf"].includes(ext);
+    const isExcelDoc = [".xls", ".xlsx"].includes(ext);
 
-    // 1. Primary Microsoft PowerPoint Engine: Exact 1:1 pixel-perfect native slide fidelity
+    // 1. Primary Native Microsoft Office Engines: Exact 1:1 layout fidelity
     if (isPresentation) {
       const { convertWithMicrosoftPowerPointDetailed } = await import("@/lib/engines/powerpoint-native");
       const expectedPdf = path.join(tempDir, "input.pdf");
@@ -75,10 +77,33 @@ export async function POST(req: NextRequest) {
       if (msResult.success && existsSync(expectedPdf)) {
         pdfBuffer = await readFile(expectedPdf);
       } else if (msResult.powerPointAvailable) {
-        // Never silently downgrade to LibreOffice when PowerPoint is installed, as LibreOffice alters slide formatting
         throw new Error(
           msResult.error ||
             "Microsoft PowerPoint could not convert this presentation cleanly without altering slides. Please check that the file is valid and not password-protected."
+        );
+      }
+    } else if (isWordDoc) {
+      const { convertWithMicrosoftWordDetailed } = await import("@/lib/engines/office-native");
+      const expectedPdf = path.join(tempDir, "input.pdf");
+      const msResult = await convertWithMicrosoftWordDetailed(inputPath, expectedPdf);
+      if (msResult.success && existsSync(expectedPdf)) {
+        pdfBuffer = await readFile(expectedPdf);
+      } else if (msResult.officeAvailable) {
+        throw new Error(
+          msResult.error ||
+            "Microsoft Word could not convert this document cleanly without altering layout. Please check that the file is valid and not password-protected."
+        );
+      }
+    } else if (isExcelDoc) {
+      const { convertWithMicrosoftExcelDetailed } = await import("@/lib/engines/office-native");
+      const expectedPdf = path.join(tempDir, "input.pdf");
+      const msResult = await convertWithMicrosoftExcelDetailed(inputPath, expectedPdf);
+      if (msResult.success && existsSync(expectedPdf)) {
+        pdfBuffer = await readFile(expectedPdf);
+      } else if (msResult.officeAvailable) {
+        throw new Error(
+          msResult.error ||
+            "Microsoft Excel could not convert this workbook cleanly without altering sheets. Please check that the file is valid and not password-protected."
         );
       }
     }
@@ -156,6 +181,15 @@ export async function POST(req: NextRequest) {
         }
         const { renderPptToPdfBuffer } = await import("@/lib/engines/ppt-engine");
         const pdfBytes = await renderPptToPdfBuffer(buffer, baseName);
+        pdfBuffer = Buffer.from(pdfBytes);
+      } else if (ext === ".docx") {
+        if (process.platform === "win32") {
+          throw new Error(
+            "Microsoft Word native conversion could not produce the PDF output. Please ensure the document file is not password-protected or corrupted."
+          );
+        }
+        const { renderDocxToPdfBuffer } = await import("@/lib/engines/docx-engine");
+        const pdfBytes = await renderDocxToPdfBuffer(buffer);
         pdfBuffer = Buffer.from(pdfBytes);
       } else {
         throw new Error("LibreOffice conversion finished but output PDF was not found.");

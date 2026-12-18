@@ -155,6 +155,8 @@ export function FileUploader({
           if (
             allowedExts.includes(ext) ||
             (tool?.id === "odt-to-pdf" && ext === ".odt") ||
+            ((tool?.id === "word-to-pdf" || tool?.id === "word-to-image") && /\.(docx?|rtf)$/i.test(name)) ||
+            ((tool?.id === "excel-to-pdf" || tool?.id === "excel-to-image") && /\.(xlsx?)$/i.test(name)) ||
             ((tool?.id === "ppt-to-pdf" || tool?.id === "ppt-to-image") && /\.(pptx?|ppsx?|pptm)$/i.test(name))
           ) {
             rescuedFiles.push(rej.file);

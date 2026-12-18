@@ -1217,12 +1217,20 @@ export async function convertDocument(
   }
 
   if (targetFormat === "pdf" && isDocx) {
+    if (serverErrorMessage) {
+      throw new Error(`Failed to convert Word to PDF: ${serverErrorMessage}`);
+    }
     try {
+      const { convertDocxToPdf } = await import("./docx-engine");
+      return await convertDocxToPdf(file);
+    } catch {
       const parsed = await parseDocxFile(file);
       return await txtToPDF(parsed.paragraphs.join("\n\n"), parsed.title);
-    } catch {
-      // fallback
     }
+  }
+
+  if (targetFormat === "pdf" && /\.(doc|rtf|xls|xlsx)$/i.test(file.name) && serverErrorMessage) {
+    throw new Error(`Failed to convert document to PDF: ${serverErrorMessage}`);
   }
 
   if (targetFormat === "odt" && isDocx) {
